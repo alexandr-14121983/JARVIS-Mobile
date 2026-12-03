@@ -6,8 +6,8 @@ android {
         applicationId 'ru.jarvis.mobile'
         minSdk 28
         targetSdk 34
-        versionCode 5
-        versionName '0.3.1'
+        versionCode 6
+        versionName '0.3.2'
         ndk { abiFilters 'arm64-v8a' }
     }
     compileOptions {
@@ -15,11 +15,12 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     buildTypes { release { minifyEnabled false } }
-    packaging { jniLibs { pickFirsts += ['**/libc++_shared.so'] }; resources { excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/versions/**/module-info.class'] } }
+    packaging { jniLibs { useLegacyPackaging = true; pickFirsts += ['**/libc++_shared.so', '**/libjnidispatch.so'] }; resources { excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/versions/**/module-info.class'] } }
 }
 dependencies {
     implementation 'com.google.mediapipe:tasks-genai:0.10.29'
     implementation 'com.alphacephei:vosk-android:0.3.75'
-    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    // CodeAssist may resolve only the JAR. ARM64 dispatch ships in src/main/jniLibs.
+    implementation 'net.java.dev.jna:jna:5.18.1'
     implementation 'net.ladenthin:llama-android:6.0.0'
 }

@@ -16,7 +16,29 @@ final class ModelFiles {
     private final Context context;
     ModelFiles(Context c) { context = c.getApplicationContext(); }
     File dir() { File d = new File(context.getFilesDir(), "models"); d.mkdirs(); return d; }
-    File llm() { return new File(dir(), "qwen.task"); }
+    File llm() { return model(0); }
+    File model(int id){return new File(dir(),ModelCatalog.ALL[id].diskName);}
+    boolean hasAny(){for(int i=0;i<ModelCatalog.ALL.length;i++)if(model(i).isFile())return true;return false;}
+    void importModel(int id,Uri uri,Progress p) throws Exception {
+        if(id==0){importLlm(uri,p);return;}
+        ModelCatalog.Entry e=ModelCatalog.ALL[id];
+        File tmp=new File(dir(),e.diskName+".part");
+        tmp.delete();
+        if(dir().getUsableSpace()<e.maxBytes)throw new IOException("Недостаточно места для копии модели: нужно до "+e.maxBytes/1000000+" МБ");
+        long n=0,tick=0;
+        try{
+            try(InputStream in=new BufferedInputStream(open(uri));FileOutputStream out=new FileOutputStream(tmp)){
+                byte[] magic=new byte[4];
+                new DataInputStream(in).readFully(magic);
+                if(magic[0]!='G'||magic[1]!='G'||magic[2]!='U'||magic[3]!='F')throw new IOException("Нужен файл GGUF, а не архив или HTML");
+                out.write(magic);n=4;byte[] b=new byte[1024*1024];int k;
+                while((k=in.read(b))!=-1){n+=k;if(n>e.maxBytes)throw new IOException("Файл слишком большой для выбранной модели");out.write(b,0,k);if(n-tick>32L*1024*1024){tick=n;p.report("Копирование "+e.label+": "+n/1000000+" МБ");}}
+                out.getFD().sync();
+            }
+            if(n<e.maxBytes/2)throw new IOException("Файл неполный или не соответствует выбранной модели");
+            android.system.Os.rename(tmp.getAbsolutePath(),model(id).getAbsolutePath());
+        } finally {tmp.delete();}
+    }
     File voice() { return new File(dir(), "vosk-ru"); }
     boolean hasVoice() { return validVoice(voice()); }
     private static boolean validVoice(File f) {

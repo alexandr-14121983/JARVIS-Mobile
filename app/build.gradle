@@ -4,10 +4,10 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId 'ru.jarvis.mobile'
-        minSdk 26
+        minSdk 28
         targetSdk 34
-        versionCode 3
-        versionName '0.2'
+        versionCode 4
+        versionName '0.3'
         ndk { abiFilters 'arm64-v8a' }
     }
     compileOptions {
@@ -15,9 +15,11 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     buildTypes { release { minifyEnabled false } }
-    packaging { jniLibs { pickFirsts += ['**/libc++_shared.so'] } }
+    packaging { jniLibs { pickFirsts += ['**/libc++_shared.so'] }; resources { excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/versions/**/module-info.class'] } }
 }
 dependencies {
     implementation 'com.google.mediapipe:tasks-genai:0.10.29'
-    implementation 'com.alphacephei:vosk-android:0.3.47'
+    implementation 'com.alphacephei:vosk-android:0.3.75'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation 'net.ladenthin:llama-android:6.0.0'
 }

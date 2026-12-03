@@ -30,7 +30,8 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int BG=0xff0a1118, CARD=0xff14212c, USER=0xff214340, TEXT=0xffeef7f7, MUTED=0xffa4bac4, ACCENT=0xff62e5d2;
-    private static final int PICK_LLM=11, PICK_VOICE=12, MIC_PERMISSION=13;
+    private static final int PICK_LLM=11, PICK_VOICE=12, MIC_PERMISSION=13, PICK_GGUF=30;
+    private int selectedModel=-1;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private ModelFiles files;
@@ -63,7 +64,7 @@ public final class MainActivity extends Activity {
     private void toggleWake(){
         if(wakeEnabled){wakeEnabled=false;stopWake();wakeButton.setText("Джарвис: выкл");readyStatus();return;}
         if(!files.hasVoice()){sayStatus("Сначала импортируйте Vosk RU в Моделях");return;}
-        if(!files.llm().isFile()){sayStatus("Сначала импортируйте Qwen");return;}
+        if(!files.hasAny()){sayStatus("Сначала импортируйте Qwen");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             wakePermission=true;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);return;
         }
@@ -95,7 +96,7 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         prefs=getSharedPreferences("jarvis_private",MODE_PRIVATE);
         files=new ModelFiles(this); llm=new LocalEngine(this);
-        memory=prefs.getString("memory",""); lessons=prefs.getString("lessons",""); speakReplies=prefs.getBoolean("speak",true);
+        selectedModel=prefs.getInt("selected_model",-1);memory=prefs.getString("memory",""); lessons=prefs.getString("lessons",""); speakReplies=prefs.getBoolean("speak",true);
         try{history=new JSONArray(prefs.getString("history","[]"));}catch(Exception ignored){}
         makeUI(); render(); readyStatus(); wakeHandler.post(wakeTick);
         tts=new TextToSpeech(getApplicationContext(), result -> runOnUiThread(() -> initVoice(result)));
@@ -120,7 +121,7 @@ public final class MainActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout brand=new LinearLayout(this);brand.setOrientation(LinearLayout.VERTICAL);
         TextView title=label("J A R V I S",25,ACCENT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);brand.addView(title);
-        TextView sub=label("MOBILE  /  LOCAL AI  /  0.2",10,MUTED);brand.addView(sub);
+        TextView sub=label("MOBILE  /  LOCAL AI  /  0.3",10,MUTED);brand.addView(sub);
         bar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));models=button("Модели  ⚙");bar.addView(models);models.setOnClickListener(v->settings());root.addView(bar);
         status=label("",13,MUTED);status.setPadding(dp(10),dp(9),dp(10),dp(9));status.setBackground(shape(CARD,12));
         LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2);st.setMargins(0,dp(12),0,dp(8));root.addView(status,st);
@@ -135,7 +136,7 @@ public final class MainActivity extends Activity {
         mic.setOnClickListener(v->microphone());send.setOnClickListener(v->submit());setContentView(root);
     }
     private void setBusy(boolean b){busy=b;if(b)stopWake();wakeButton.setEnabled(!b);models.setEnabled(!b);send.setEnabled(!b);input.setEnabled(!b);mic.setEnabled(!b||recording!=null);if(!b)mic.setText("Микр.");}
-    private void readyStatus(){status.setText("ЛОКАЛЬНО  •  Qwen: "+(files.llm().isFile()?"установлен":"не установлен")+"  •  Речь: "+(files.hasVoice()?"готова":"нет модели"));}
+    private void readyStatus(){int count=0;for(int i=0;i<ModelCatalog.ALL.length;i++)if(files.model(i).isFile())count++;status.setText("ЛОКАЛЬНО  •  Модели: "+count+"/5  •  Речь: "+(files.hasVoice()?"установлена":"нет модели"));}
     private void sayStatus(String s){status.setText(s);}
     private void update(int op,String s){runOnUiThread(()->{if(!destroyed&&op==operation)sayStatus(s);});}
     private void bubble(String role,String text){
@@ -163,18 +164,52 @@ public final class MainActivity extends Activity {
     private void confirmClear(){stopWake();new AlertDialog.Builder(this).setTitle("Новый чат?").setMessage("История сообщений будет удалена. Заметки в памяти сохранятся.").setPositiveButton("Удалить",(d,w)->{history=new JSONArray();prefs.edit().remove("history").apply();render();readyStatus();}).setNegativeButton("Отмена",null).show();}
     private void settings(){
         if(busy)return;stopWake();
-        String[] options={"1. Скачать Qwen 1.5B INT8 (~1,6 ГБ)","2. Импортировать файл Qwen (.task)","3. Скачать Vosk RU (~45 МБ)","4. Импортировать Vosk (.zip)","5. Проверить локальный голос Android","6. Выгрузить нейросеть из памяти"};
-        new AlertDialog.Builder(this).setTitle("Локальные модели").setItems(options,(d,i)->{switch(i){case 0:browser(ModelFiles.LLM_URL);break;case 1:pick(PICK_LLM);break;case 2:browser(ModelFiles.VOICE_URL);break;case 3:pick(PICK_VOICE);break;case 4:if(ttsReady)speak("Привет. Локальный голос Джарвиса готов.",true);else new AlertDialog.Builder(this).setTitle("Нет локального русского голоса").setMessage("Установите русский голос в настройках синтеза речи Android. Сетевые голоса приложение не выбирает. После установки перезапустите JARVIS.").setPositiveButton("Настройки",(a,w)->{try{startActivity(new Intent("com.android.settings.TTS_SETTINGS"));}catch(Exception ex){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}}).setNegativeButton("Закрыть",null).show();break;case 5:unload();break;}}).setNegativeButton("Закрыть",null).show();
+        String[] options={"Нейросети: скачать / импортировать","Выбрать активную нейросеть","Скачать Vosk RU (~45 МБ)","Импортировать Vosk (.zip)","Проверить локальный голос Android","Выгрузить нейросеть из памяти"};
+        new AlertDialog.Builder(this).setTitle("Модели").setItems(options,(d,i)->{switch(i){
+            case 0:catalog();break;case 1:chooseModel();break;
+            case 2:browser(ModelFiles.VOICE_URL);break;case 3:pick(PICK_VOICE);break;
+            case 4:if(ttsReady)speak("Привет. Локальный голос Джарвиса готов.",true);else new AlertDialog.Builder(this).setTitle("Нет локального русского голоса").setMessage("Установите русский голос в настройках синтеза речи Android. После установки перезапустите JARVIS.").setPositiveButton("Настройки",(a,w)->{try{startActivity(new Intent("com.android.settings.TTS_SETTINGS"));}catch(Exception ex){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}}).setNegativeButton("Закрыть",null).show();break;
+            case 5:unload();break;
+        }}).setNegativeButton("Закрыть",null).show();
+    }
+    private void catalog(){
+        String[] labels=new String[ModelCatalog.ALL.length];
+        for(int i=0;i<labels.length;i++)labels[i]=ModelCatalog.ALL[i].label+(files.model(i).isFile()?"  ✓":"  • нет");
+        new AlertDialog.Builder(this).setTitle("Локальные нейросети").setItems(labels,(d,id)->{
+            ModelCatalog.Entry e=ModelCatalog.ALL[id];
+            new AlertDialog.Builder(this).setTitle(e.label+"\n"+e.name)
+                .setItems(new String[]{"Скачать в браузере","Импортировать файл","Удалить установленную копию"},(a,k)->{
+                    if(k==0)browser(e.url);else if(k==1)pick(id==0?PICK_LLM:PICK_GGUF+id);
+                    else new AlertDialog.Builder(this).setTitle("Удалить модель?").setPositiveButton("Удалить",(x,y)->removeModel(id)).setNegativeButton("Отмена",null).show();
+                }).setNegativeButton("Закрыть",null).show();
+        }).setNegativeButton("Закрыть",null).show();
+    }
+    private void chooseModel(){
+        String[] labels=new String[ModelCatalog.ALL.length+1];labels[0]="Авто (Coder 3B для кода, Qwen3 4B для общения)";
+        for(int i=0;i<ModelCatalog.ALL.length;i++)labels[i+1]=ModelCatalog.ALL[i].label+(files.model(i).isFile()?"  ✓":"  • нет");
+        new AlertDialog.Builder(this).setTitle("Активная нейросеть").setSingleChoiceItems(labels,selectedModel>=0&&selectedModel<ModelCatalog.ALL.length?selectedModel+1:0,(d,which)->{
+            int id=which-1;
+            if(id>=0&&!files.model(id).isFile()){sayStatus("Сначала импортируйте эту модель");d.dismiss();return;}
+            selectedModel=id;prefs.edit().putInt("selected_model",id).apply();
+            d.dismiss();sayStatus(id<0?"Автоматический выбор":ModelCatalog.ALL[id].label);
+        }).setNegativeButton("Закрыть",null).show();
+    }
+    private void removeModel(int id){
+        if(busy)return;int op=++operation;setBusy(true);worker.execute(()->{
+            try{llm.close();java.io.File f=files.model(id);if(f.exists()&&!f.delete())throw new java.io.IOException("Не удалось удалить модель");
+                runOnUiThread(()->{if(destroyed)return;if(selectedModel==id){selectedModel=-1;prefs.edit().putInt("selected_model",-1).apply();}setBusy(false);readyStatus();});
+            }catch(Throwable e){failed(op,e);}
+        });
     }
     private void browser(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){sayStatus("Не удалось открыть браузер");}}
     private void pick(int code){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(i,code);}catch(Exception e){sayStatus("Нет файлового менеджера");}}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||busy)return;if(request!=PICK_LLM&&request!=PICK_VOICE)return;Uri uri=data.getData();boolean isLlm=request==PICK_LLM;int op=++operation;setBusy(true);sayStatus("Импорт модели…");worker.execute(()->{try{if(isLlm){llm.close();files.importLlm(uri,s->update(op,s));}else files.importVoice(uri,s->update(op,s));runOnUiThread(()->{if(destroyed)return;setBusy(false);readyStatus();Toast.makeText(this,"Модель установлена",Toast.LENGTH_SHORT).show();});}catch(Throwable e){failed(op,e);}});}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||busy)return;int modelId=request==PICK_LLM?0:request-PICK_GGUF;if(request!=PICK_VOICE&&(modelId<0||modelId>=ModelCatalog.ALL.length))return;Uri uri=data.getData();boolean isLlm=request!=PICK_VOICE;int op=++operation;setBusy(true);sayStatus("Импорт модели…");worker.execute(()->{try{if(isLlm){llm.close();files.importModel(modelId,uri,s->update(op,s));}else files.importVoice(uri,s->update(op,s));runOnUiThread(()->{if(destroyed)return;setBusy(false);readyStatus();Toast.makeText(this,"Модель установлена",Toast.LENGTH_SHORT).show();});}catch(Throwable e){failed(op,e);}});}
     private void unload(){int op=++operation;setBusy(true);worker.execute(()->{try{llm.close();runOnUiThread(()->{if(!destroyed){setBusy(false);sayStatus("ИИ выгружен. Загрузится при следующем запросе.");}});}catch(Throwable e){failed(op,e);}});}
-    private String error(Throwable e){String msg=e.getMessage();return e.getClass().getSimpleName()+(msg==null?"":": "+msg);}
+    private String error(Throwable e){StringBuilder b=new StringBuilder();Throwable x=e;for(int i=0;x!=null&&i<4;i++,x=x.getCause()){if(i>0)b.append(" ← ");b.append(x.getClass().getSimpleName());if(x.getMessage()!=null)b.append(": ").append(x.getMessage());}return b.toString();}
     private void failed(int op,Throwable e){runOnUiThread(()->{if(destroyed||op!=operation)return;recording=null;setBusy(false);sayStatus("Ошибка: "+error(e));});}
-    private void submit(){if(busy)return;String q=input.getText().toString().trim();if(q.isEmpty())return;if(!files.llm().isFile()){sayStatus("Сначала импортируйте Qwen в разделе «Модели»");return;}if(q.length()>3000){sayStatus("Сократите запрос до 3000 символов");return;}
-        if(tts!=null)tts.stop();input.setText("");((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);bubble("user",q);int op=++operation;setBusy(true);sayStatus("Загрузка локального ИИ…");final JSONArray snapshot=history;final String notes=memory;final String examples=lessons;
-        worker.execute(()->{try{long start=SystemClock.elapsedRealtime();llm.load(files.llm());update(op,"JARVIS думает…  •  без интернета");String answer=llm.answer(snapshot,notes,examples,q);double secs=(SystemClock.elapsedRealtime()-start)/1000.0;runOnUiThread(()->{if(destroyed||op!=operation)return;storeTurn(q,answer);bubble("assistant",answer);setBusy(false);sayStatus(String.format(Locale.US,"ЛОКАЛЬНО  •  %.1f с  •  Qwen 1.5B",secs));if(active)speak(answer,false);});}catch(Throwable e){try{llm.close();}catch(Throwable ignored){}runOnUiThread(()->{if(destroyed||op!=operation)return;setBusy(false);render();input.setText(q);sayStatus("Ошибка ИИ: "+error(e));});}});
+    private void submit(){if(busy)return;String q=input.getText().toString().trim();if(q.isEmpty())return;if(!files.hasAny()){sayStatus("Сначала импортируйте Qwen в разделе «Модели»");return;}if(q.length()>3000){sayStatus("Сократите запрос до 3000 символов");return;}
+        if(tts!=null)tts.stop();input.setText("");((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);bubble("user",q);int op=++operation;setBusy(true);sayStatus("Загрузка локального ИИ…");final JSONArray snapshot=history;final String notes=memory;final String examples=lessons;final int chosen=ModelCatalog.choose(files,selectedModel,q);
+        worker.execute(()->{try{long start=SystemClock.elapsedRealtime();if(chosen<0)throw new IllegalStateException("Нет установленной модели");llm.load(files.model(chosen));update(op,"JARVIS думает…  •  "+ModelCatalog.ALL[chosen].label);String answer=llm.answer(snapshot,notes,examples,q);double secs=(SystemClock.elapsedRealtime()-start)/1000.0;runOnUiThread(()->{if(destroyed||op!=operation)return;storeTurn(q,answer);bubble("assistant",answer);setBusy(false);sayStatus(String.format(Locale.US,"ЛОКАЛЬНО  •  %.1f с  •  %s",secs,ModelCatalog.ALL[chosen].label));if(active)speak(answer,false);});}catch(Throwable e){try{llm.close();}catch(Throwable ignored){}runOnUiThread(()->{if(destroyed||op!=operation)return;setBusy(false);render();input.setText(q);sayStatus("Ошибка ИИ: "+error(e));});}});
     }
     private void speak(String text,boolean force){if(!force&&!speakReplies)return;if(!ttsReady||tts==null){sayStatus("Нет русского офлайн-голоса. Модели → Проверить локальный голос Android");return;}String clean=text.replace("**","").replace("`","");int max=TextToSpeech.getMaxSpeechInputLength();if(clean.length()>max)clean=clean.substring(0,max);stopWake();speechUntil=SystemClock.elapsedRealtime()+1200;int result=tts.speak(clean,TextToSpeech.QUEUE_FLUSH,null,"jarvis-"+SystemClock.elapsedRealtime());if(result==TextToSpeech.ERROR)sayStatus("Ошибка озвучки: проверьте русский офлайн-голос в Моделях");}
     private void microphone(){if(recording!=null){recording.stop=true;mic.setText("…");mic.setEnabled(false);return;}if(busy)return;if(!files.hasVoice()){sayStatus("Установите Vosk RU в разделе «Модели»");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);return;}startMic();}

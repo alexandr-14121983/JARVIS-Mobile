@@ -8,21 +8,35 @@ import java.io.File;
 
 final class LocalEngine {
     private LlmInference engine;
+    private GgufEngine gguf;
+    private String loadedPath;
     private final Context context;
     LocalEngine(Context c) { context=c.getApplicationContext(); }
     void load(File model) {
-        if(engine!=null) return;
+        if(model.getAbsolutePath().equals(loadedPath)&&(engine!=null||gguf!=null))return;
+        close();
         if(!model.isFile()) throw new IllegalStateException("Сначала импортируйте Qwen в разделе Модели");
+        if(model.getName().endsWith(".gguf")){
+            gguf=new GgufEngine(model);
+            loadedPath=model.getAbsolutePath();
+            return;
+        }
         LlmInference.LlmInferenceOptions options=LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(model.getAbsolutePath()).setMaxTokens(1280).build();
         engine=LlmInference.createFromOptions(context,options);
+        loadedPath=model.getAbsolutePath();
     }
     private static String safe(String s){ return s.replace("<|im_start|>"," ").replace("<|im_end|>"," ").replace("<|endoftext|>"," "); }
     private static String block(String role,String content){return "<|im_start|>"+role+"\n"+safe(content)+"<|im_end|>\n";}
     String answer(JSONArray history, String memory, String lessons, String question) {
-        if(engine==null) throw new IllegalStateException("ИИ не загружен");
+        if(engine==null && gguf==null) throw new IllegalStateException("ИИ не загружен");
         String system="Ты JARVIS, локальный ИИ и помощник программиста. Умеешь писать, объяснять и исправлять исходный код на Java, Kotlin, Python, C++, JavaScript и других языках. На просьбу написать программу дай код, а не отказ. Не утверждай, что запускал или тестировал код, если не запускал. Нет доступа к интернет-поиску и исполнению команд. Отвечай на русском. Для обычных вопросов будь краток; для программирования дай рабочий код по мере возможностей.";
         if(!memory.isEmpty()) system+="\nЗаметки пользователя: "+memory;
+        if(gguf!=null){
+            String sample=bestLesson(lessons,question);
+            if(!sample.isEmpty())system+="\nПример для справки:\n"+sample;
+            return gguf.answer(system,history,question,ModelCatalog.coding(question));
+        }
         String head=block("system",system);
         String tail=block("user",question)+"<|im_start|>assistant\n";
         String recent="";
@@ -70,5 +84,5 @@ final class LocalEngine {
         if(chosen.length()>900)chosen=chosen.substring(0,900);
         return chosen;
     }
-    void close(){if(engine!=null){engine.close();engine=null;}}
+    void close(){loadedPath=null;try{if(engine!=null){engine.close();}}finally{engine=null;if(gguf!=null){try{gguf.close();}finally{gguf=null;}}}}
 }

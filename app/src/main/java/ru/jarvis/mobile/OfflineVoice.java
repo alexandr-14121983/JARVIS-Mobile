@@ -15,6 +15,10 @@ final class OfflineVoice {
     interface Partial { void update(String text); }
     String listen(File modelDir, Partial partial) throws Exception { return listen(modelDir, partial, false); }
     String listen(File modelDir, Partial partial, boolean wake) throws Exception {
+        if(stop)return "";
+        // Diagnose Java wrapper, JNA and its native dispatch separately.
+        try{Class.forName("com.sun.jna.Native");Class.forName("org.vosk.LibVosk");}
+        catch(Throwable e){throw new IOException("Vosk/JNA: "+e.getClass().getSimpleName()+": "+e.getMessage(),e);}
         final int hz=16000;
         int min=AudioRecord.getMinBufferSize(hz,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(min<=0) throw new IOException("Микрофон не поддерживает 16 кГц");

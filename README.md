@@ -1,4 +1,8 @@
-# JARVIS Mobile 0.3 — Honor 200 Pro
+# JARVIS Mobile 0.3.1 — Honor 200 Pro
+
+## Исправление 0.3.1
+Исправлены импорты ModelParameters и InferenceParameters и вызовы методов по исходному коду java-llama.cpp v6.0.0 (пакет net.ladenthin.llama.parameters, методы withNPredict и withTemperature). Контекст GGUF ограничивается по токенам, оставляя место для ответа, используется один слот. Все пять моделей и голосовой режим сохранены. Сборка APK на Honor ещё не проверена.
+
 
 ## Новое
 - Сохранён исходный Qwen 2.5 1.5B INT8 через MediaPipe. Добавлен отдельный движок llama.cpp (Java AAR) для четырёх GGUF моделей: Qwen2.5 Coder 1.5B, 3B, 7B и Qwen3 4B. Веса скачиваются отдельно через меню «Модели → Нейросети».

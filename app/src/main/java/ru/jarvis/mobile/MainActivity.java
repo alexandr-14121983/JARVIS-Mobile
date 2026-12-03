@@ -121,7 +121,7 @@ public final class MainActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout brand=new LinearLayout(this);brand.setOrientation(LinearLayout.VERTICAL);
         TextView title=label("J A R V I S",25,ACCENT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);brand.addView(title);
-        TextView sub=label("MOBILE  /  LOCAL AI  /  0.3",10,MUTED);brand.addView(sub);
+        TextView sub=label("MOBILE  /  LOCAL AI  /  0.3.1",10,MUTED);brand.addView(sub);
         bar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));models=button("Модели  ⚙");bar.addView(models);models.setOnClickListener(v->settings());root.addView(bar);
         status=label("",13,MUTED);status.setPadding(dp(10),dp(9),dp(10),dp(9));status.setBackground(shape(CARD,12));
         LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2);st.setMargins(0,dp(12),0,dp(8));root.addView(status,st);

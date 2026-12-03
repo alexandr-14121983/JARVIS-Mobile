@@ -1,0 +1,129 @@
+package ru.jarvis.mobile;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.content.Context;
+import android.widget.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int BG=0xff0a1118, CARD=0xff14212c, USER=0xff214340, TEXT=0xffeef7f7, MUTED=0xffa4bac4, ACCENT=0xff62e5d2;
+    private static final int PICK_LLM=11, PICK_VOICE=12, MIC_PERMISSION=13;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private SharedPreferences prefs;
+    private ModelFiles files;
+    private LocalEngine llm;
+    private JSONArray history=new JSONArray();
+    private String memory="";
+    private TextView status;
+    private LinearLayout messages;
+    private ScrollView scroll;
+    private EditText input;
+    private Button send, mic, models;
+    private TextToSpeech tts;
+    private boolean ttsReady, speakReplies=true, busy=false, destroyed=false, active=false;
+    private OfflineVoice recording;
+    private int operation=0;
+
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs=getSharedPreferences("jarvis_private",MODE_PRIVATE);
+        files=new ModelFiles(this); llm=new LocalEngine(this);
+        memory=prefs.getString("memory",""); speakReplies=prefs.getBoolean("speak",true);
+        try{history=new JSONArray(prefs.getString("history","[]"));}catch(Exception ignored){}
+        makeUI(); render(); readyStatus();
+        tts=new TextToSpeech(getApplicationContext(), result -> runOnUiThread(() -> initVoice(result)));
+    }
+    private void initVoice(int result) {
+        if(destroyed || tts==null || result!=TextToSpeech.SUCCESS)return;
+        try {
+            Set<Voice> voices=tts.getVoices(); Voice chosen=null;
+            if(voices!=null)for(Voice v:voices)if(v!=null && v.getLocale()!=null && "ru".equals(v.getLocale().getLanguage()) && !v.isNetworkConnectionRequired()) {
+                if(chosen==null || v.getQuality()>chosen.getQuality()) chosen=v;
+            }
+            ttsReady=chosen!=null && tts.setVoice(chosen)==TextToSpeech.SUCCESS;
+            if(ttsReady){tts.setSpeechRate(1.0f);tts.setPitch(0.94f);}
+        }catch(Exception ignored){ttsReady=false;}
+    }
+    private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
+    private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
+    private Button button(String text){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(ACCENT);b.setTextSize(13);b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setPadding(dp(9),0,dp(9),0);b.setBackgroundTintList(ColorStateList.valueOf(CARD));return b;}
+    private void makeUI(){
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(12),dp(14),dp(10));root.setBackgroundColor(BG);
+        LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout brand=new LinearLayout(this);brand.setOrientation(LinearLayout.VERTICAL);
+        TextView title=label("J A R V I S",25,ACCENT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);brand.addView(title);
+        TextView sub=label("MOBILE  /  LOCAL AI  /  0.1",10,MUTED);brand.addView(sub);
+        bar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));models=button("Модели  ⚙");bar.addView(models);models.setOnClickListener(v->settings());root.addView(bar);
+        status=label("",13,MUTED);status.setPadding(dp(10),dp(9),dp(10),dp(9));status.setBackground(shape(CARD,12));
+        LinearLayout.LayoutParams st=new LinearLayout.LayoutParams(-1,-2);st.setMargins(0,dp(12),0,dp(8));root.addView(status,st);
+        scroll=new ScrollView(this);scroll.setFillViewport(true);messages=new LinearLayout(this);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER_VERTICAL);
+        Button mem=button("Память");Button clear=button("Новый чат");Button mute=button("Голос: "+(speakReplies?"вкл":"выкл"));
+        controls.addView(mem,new LinearLayout.LayoutParams(0,-2,1));controls.addView(clear,new LinearLayout.LayoutParams(0,-2,1));controls.addView(mute,new LinearLayout.LayoutParams(0,-2,1));root.addView(controls);
+        mem.setOnClickListener(v->{if(!busy)editMemory();});clear.setOnClickListener(v->{if(!busy)confirmClear();});mute.setOnClickListener(v->{speakReplies=!speakReplies;prefs.edit().putBoolean("speak",speakReplies).apply();mute.setText("Голос: "+(speakReplies?"вкл":"выкл"));if(!speakReplies&&tts!=null)tts.stop();});
+        LinearLayout compose=new LinearLayout(this);compose.setGravity(Gravity.BOTTOM);input=new EditText(this);input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setTextSize(16);input.setHint("Спроси Джарвиса…");input.setMinLines(1);input.setMaxLines(5);input.setPadding(dp(12),dp(10),dp(12),dp(10));input.setBackground(shape(CARD,16));
+        compose.addView(input,new LinearLayout.LayoutParams(0,-2,1));mic=button("Микр.");send=button("➤");send.setContentDescription("Отправить");compose.addView(mic,new LinearLayout.LayoutParams(dp(65),dp(52)));compose.addView(send,new LinearLayout.LayoutParams(dp(49),dp(52)));root.addView(compose);
+        mic.setOnClickListener(v->microphone());send.setOnClickListener(v->submit());setContentView(root);
+    }
+    private void setBusy(boolean b){busy=b;models.setEnabled(!b);send.setEnabled(!b);input.setEnabled(!b);mic.setEnabled(!b||recording!=null);if(!b)mic.setText("Микр.");}
+    private void readyStatus(){status.setText("ЛОКАЛЬНО  •  Qwen: "+(files.llm().isFile()?"установлен":"не установлен")+"  •  Речь: "+(files.hasVoice()?"готова":"нет модели"));}
+    private void sayStatus(String s){status.setText(s);}
+    private void update(int op,String s){runOnUiThread(()->{if(!destroyed&&op==operation)sayStatus(s);});}
+    private void bubble(String role,String text){
+        boolean user="user".equals(role);LinearLayout outer=new LinearLayout(this);outer.setOrientation(LinearLayout.VERTICAL);outer.setPadding(dp(13),dp(10),dp(13),dp(12));outer.setBackground(shape(user?USER:CARD,17));
+        TextView author=label(user?"ВЫ":"JARVIS",11,user?0xffb9e8e0:ACCENT);author.setTypeface(Typeface.DEFAULT,Typeface.BOLD);outer.addView(author);
+        TextView body=label(text,16,TEXT);body.setTextIsSelectable(true);body.setPadding(0,dp(5),0,0);outer.addView(body);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(user?dp(30):0,dp(6),user?0:dp(22),dp(4));messages.addView(outer,lp);
+        scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void render(){messages.removeAllViews();if(history.length()==0)bubble("assistant","Система JARVIS Mobile готова к настройке. Открой «Модели», установи Qwen и модель речи. После этого можешь общаться со мной без интернета.");for(int i=0;i<history.length();i++){JSONObject o=history.optJSONObject(i);if(o!=null)bubble(o.optString("role"),o.optString("text"));}}
+    private void storeTurn(String q,String a){try{history.put(new JSONObject().put("role","user").put("text",q));history.put(new JSONObject().put("role","assistant").put("text",a));while(history.length()>160){history.remove(0);history.remove(0);}prefs.edit().putString("history",history.toString()).apply();}catch(Exception ignored){}}
+    private void editMemory(){EditText e=new EditText(this);e.setText(memory);e.setHint("Как обращаться, предпочтения, факты…");e.setMinLines(3);e.setMaxLines(7);e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(600)});new AlertDialog.Builder(this).setTitle("Локальная память").setMessage("Эти заметки добавляются в контекст каждого ответа. Они остаются только на телефоне.").setView(e).setPositiveButton("Сохранить",(d,w)->{memory=e.getText().toString().trim();prefs.edit().putString("memory",memory).apply();}).setNegativeButton("Отмена",null).show();}
+    private void confirmClear(){new AlertDialog.Builder(this).setTitle("Новый чат?").setMessage("История сообщений будет удалена. Заметки в памяти сохранятся.").setPositiveButton("Удалить",(d,w)->{history=new JSONArray();prefs.edit().remove("history").apply();render();readyStatus();}).setNegativeButton("Отмена",null).show();}
+    private void settings(){
+        if(busy)return;
+        String[] options={"1. Скачать Qwen 1.5B INT8 (~1,6 ГБ)","2. Импортировать файл Qwen (.task)","3. Скачать Vosk RU (~45 МБ)","4. Импортировать Vosk (.zip)","5. Проверить локальный голос Android","6. Выгрузить нейросеть из памяти"};
+        new AlertDialog.Builder(this).setTitle("Локальные модели").setItems(options,(d,i)->{switch(i){case 0:browser(ModelFiles.LLM_URL);break;case 1:pick(PICK_LLM);break;case 2:browser(ModelFiles.VOICE_URL);break;case 3:pick(PICK_VOICE);break;case 4:if(ttsReady)speak("Привет. Локальный голос Джарвиса готов.",true);else new AlertDialog.Builder(this).setTitle("Нет локального русского голоса").setMessage("Установите русский голос в настройках синтеза речи Android. Сетевые голоса приложение не выбирает. После установки перезапустите JARVIS.").setPositiveButton("Настройки",(a,w)->{try{startActivity(new Intent("com.android.settings.TTS_SETTINGS"));}catch(Exception ex){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}}).setNegativeButton("Закрыть",null).show();break;case 5:unload();break;}}).setNegativeButton("Закрыть",null).show();
+    }
+    private void browser(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){sayStatus("Не удалось открыть браузер");}}
+    private void pick(int code){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(i,code);}catch(Exception e){sayStatus("Нет файлового менеджера");}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||busy)return;if(request!=PICK_LLM&&request!=PICK_VOICE)return;Uri uri=data.getData();boolean isLlm=request==PICK_LLM;int op=++operation;setBusy(true);sayStatus("Импорт модели…");worker.execute(()->{try{if(isLlm){llm.close();files.importLlm(uri,s->update(op,s));}else files.importVoice(uri,s->update(op,s));runOnUiThread(()->{if(destroyed)return;setBusy(false);readyStatus();Toast.makeText(this,"Модель установлена",Toast.LENGTH_SHORT).show();});}catch(Throwable e){failed(op,e);}});}
+    private void unload(){int op=++operation;setBusy(true);worker.execute(()->{try{llm.close();runOnUiThread(()->{if(!destroyed){setBusy(false);sayStatus("ИИ выгружен. Загрузится при следующем запросе.");}});}catch(Throwable e){failed(op,e);}});}
+    private String error(Throwable e){String msg=e.getMessage();return e.getClass().getSimpleName()+(msg==null?"":": "+msg);}
+    private void failed(int op,Throwable e){runOnUiThread(()->{if(destroyed||op!=operation)return;recording=null;setBusy(false);sayStatus("Ошибка: "+error(e));});}
+    private void submit(){if(busy)return;String q=input.getText().toString().trim();if(q.isEmpty())return;if(!files.llm().isFile()){sayStatus("Сначала импортируйте Qwen в разделе «Модели»");return;}if(q.length()>3000){sayStatus("Сократите запрос до 3000 символов");return;}
+        if(tts!=null)tts.stop();input.setText("");((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);bubble("user",q);int op=++operation;setBusy(true);sayStatus("Загрузка локального ИИ…");final JSONArray snapshot=history;final String notes=memory;
+        worker.execute(()->{try{long start=SystemClock.elapsedRealtime();llm.load(files.llm());update(op,"JARVIS думает…  •  без интернета");String answer=llm.answer(snapshot,notes,q);double secs=(SystemClock.elapsedRealtime()-start)/1000.0;runOnUiThread(()->{if(destroyed||op!=operation)return;storeTurn(q,answer);bubble("assistant",answer);setBusy(false);sayStatus(String.format(Locale.US,"ЛОКАЛЬНО  •  %.1f с  •  Qwen 1.5B",secs));if(active)speak(answer,false);});}catch(Throwable e){try{llm.close();}catch(Throwable ignored){}runOnUiThread(()->{if(destroyed||op!=operation)return;setBusy(false);render();input.setText(q);sayStatus("Ошибка ИИ: "+error(e));});}});
+    }
+    private void speak(String text,boolean force){if((!force&&!speakReplies)||!ttsReady||tts==null)return;String clean=text.replace("**","").replace("`","");int max=TextToSpeech.getMaxSpeechInputLength();if(clean.length()>max)clean=clean.substring(0,max);tts.speak(clean,TextToSpeech.QUEUE_FLUSH,null,"jarvis-"+SystemClock.elapsedRealtime());}
+    private void microphone(){if(recording!=null){recording.stop=true;mic.setText("…");mic.setEnabled(false);return;}if(busy)return;if(!files.hasVoice()){sayStatus("Установите Vosk RU в разделе «Модели»");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);return;}startMic();}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==MIC_PERMISSION){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED&&active&&!busy)startMic();else sayStatus("Микрофон не разрешён");}}
+    private void startMic(){if(tts!=null)tts.stop();final OfflineVoice rec=new OfflineVoice();recording=rec;int op=++operation;setBusy(true);mic.setText("Стоп");sayStatus("Загрузка Vosk…");worker.execute(()->{try{String q=rec.listen(files.voice(),s->update(op,"МИКРОФОН  •  "+s));runOnUiThread(()->{if(destroyed||op!=operation)return;recording=null;setBusy(false);if(q.isEmpty()){sayStatus("Речь не распознана. Попробуйте ещё раз.");return;}input.setText(q);input.setSelection(input.length());sayStatus("Распознано локально. Можно исправить текст или отправить.");});}catch(Throwable e){failed(op,e);}});}
+    @Override protected void onResume(){super.onResume();active=true;}
+    @Override protected void onPause(){super.onPause();active=false;if(recording!=null)recording.stop=true;if(tts!=null)tts.stop();}
+    @Override protected void onDestroy(){destroyed=true;operation++;if(recording!=null)recording.stop=true;if(tts!=null){tts.stop();tts.shutdown();}worker.execute(()->{try{llm.close();}catch(Throwable ignored){}});worker.shutdown();super.onDestroy();}
+}
